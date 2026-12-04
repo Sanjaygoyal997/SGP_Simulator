@@ -136,6 +136,20 @@ app.MapPost("/api/simulation", (StartSimulationRequest request, LiveSimulationMa
 });
 app.MapDelete("/api/simulation", async (LiveSimulationManager manager) =>
     Results.Ok(await manager.StopAsync()));
+// Abnormal data: a parameter of a running equipment leaves its normal pattern from start to stop.
+app.MapPost("/api/simulation/abnormality", (AbnormalityRequest request, LiveSimulationManager manager) =>
+{
+    try { return Results.Ok(manager.StartAbnormality(request.Equipment, request.Tag, request.Mode, request.Amount)); }
+    catch (Exception error) when (error is InvalidOperationException or ArgumentException)
+    {
+        return Results.BadRequest(new { message = error.Message });
+    }
+});
+app.MapDelete("/api/simulation/abnormality", (string equipment, int tag, LiveSimulationManager manager) =>
+{
+    try { return Results.Ok(manager.StopAbnormality(equipment, tag)); }
+    catch (InvalidOperationException error) { return Results.BadRequest(new { message = error.Message }); }
+});
 
 app.MapGet("/api/configs", () =>
 {
@@ -481,3 +495,5 @@ internal sealed record HistoryRequest(string FileName, string Revision, DateTime
     List<string>? Equipment, int? Seed, bool RepeatSchedule = true);
 
 internal sealed record StartSimulationRequest(string FileName, string Revision);
+
+internal sealed record AbnormalityRequest(string Equipment, int Tag, AbnormalityMode Mode, double Amount);

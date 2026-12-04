@@ -59,6 +59,18 @@
         <table id="live-equipment" class="live-table hidden"><thead><tr><th>Equipment</th><th>Process</th><th>State</th><th>Recipe</th><th>Last cycle vs set</th><th>Cycle files</th><th>Rows</th><th>Output</th></tr></thead><tbody></tbody></table>
         <p id="metadata-status" class="metadata-status"></p>
       </div>
+      <div id="abnormal-panel" class="history-panel hidden">
+        <div class="schedule-head"><h2>Abnormal data</h2></div>
+        <p class="schedule-note">Forces a parameter of a running equipment out of its normal pattern, to check that your detection finds it. From Start until Stop every row gets the changed value (shift files and cycle files); after Stop the parameter follows its normal pattern again. Each abnormal period is logged in abnormalities.csv in the equipment folder.</p>
+        <div class="history-form">
+          <label>Equipment<select id="abnormal-equipment"></select></label>
+          <label>Parameter<select id="abnormal-tag"></select></label>
+          <label>Change<select id="abnormal-mode"><option value="Percent">± % of normal value</option><option value="Value">Fixed value</option></select></label>
+          <label id="abnormal-amount-label">% (e.g. 20 or -30)<input id="abnormal-amount" type="number" step="any" value="20"></label>
+          <button id="abnormal-start" class="button primary" type="button">Start abnormal</button>
+        </div>
+        <table id="abnormal-table" class="live-table hidden"><thead><tr><th>Equipment</th><th>Parameter</th><th>Change</th><th>Since</th><th></th></tr></thead><tbody></tbody></table>
+      </div>
       <div class="history-panel">
         <div class="schedule-head"><h2>Historical data for model training</h2></div>
         <p class="schedule-note">Generates the data of a past period in one go (not in real time), with the same schedule, variation, and cycle-file columns as a live run. The files go into the same equipment folders as live runs (shift files, Cycles folder), plus cycles.csv with one row per cycle (timing, recipe, set and actual cycle time, stop before it, and the mean of each cycle-file column). Every cycle is also recorded in ml.cycle_metadata.</p>
@@ -142,6 +154,6 @@
     </form>
   </dialog>
   <div id="toast" role="status" aria-live="polite"></div>
-  <script src="app.js?v=21" defer></script>
+  <script src="app.js?v=22" defer></script>
 </body>
 </html>

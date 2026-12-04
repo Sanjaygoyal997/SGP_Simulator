@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Globalization;
 using SgpSimulator.Core.Configuration;
 using SgpSimulator.Core.Domain;
 using SgpSimulator.Core.OpcLogger;
@@ -15,7 +17,9 @@ public sealed record EquipmentRunStatus(
     string? Error,
     ScheduleState? Schedule = null,
     int CycleFiles = 0,
-    string? LastCycleFile = null);
+    string? LastCycleFile = null,
+    IReadOnlyList<TagInfo>? Tags = null,
+    IReadOnlyList<Abnormality>? Abnormalities = null);
 
 public sealed record LiveSimulationStatus(
     bool Running,
@@ -35,6 +39,7 @@ public sealed class LiveSimulationManager(
     private LiveSimulationStatus _status = new(false, null, null, []);
     private CancellationTokenSource? _cancellation;
     private Task? _task;
+    private Run[] _runs = [];
 
     public IReadOnlyList<ProcessInfo> Processes => options.GetEffectiveProcesses()
         .Select(process => new ProcessInfo(process.ProcessId, process.ActiveRecipe)).ToArray();
@@ -74,11 +79,14 @@ public sealed class LiveSimulationManager(
                     new SimulationTagMapper(group, catalog, config.Recipes), new ShiftClock(process.Shift ?? options.Shift),
                     Path.Combine(root, group.Name), tickInterval, group.MasterEquipmentId);
             }).ToArray();
+            _runs = runs;
 
             _cancellation = new CancellationTokenSource();
             _status = new LiveSimulationStatus(true, Path.GetFileName(configPath), DateTimeOffset.Now,
-                runs.Select(run => new EquipmentRunStatus(run.Equipment, run.ProcessId, null, 0, null, true, null))
-                    .ToArray());
+                runs.Select(run => new EquipmentRunStatus(run.Equipment, run.ProcessId, null, 0, null, true, null,
+                    Tags: Enumerable.Range(0, run.Mapper.TagCount).Where(index => !run.Mapper.IsRecipeColumn(index))
+                        .Select(index => new TagInfo(index, run.Mapper.TagLabel(index))).ToArray(),
+                    Abnormalities: [])).ToArray());
             var token = _cancellation.Token;
             _task = Task.WhenAll(runs.Select((run, index) => Task.Run(() => RunAsync(index, run, token))))
                 .ContinueWith(_ => { lock (_gate) _status = _status with { Running = false }; },
@@ -100,6 +108,56 @@ public sealed class LiveSimulationManager(
         return GetStatus();
     }
 
+    /// <summary>Forces a parameter of a running equipment out of its normal pattern until stopped.</summary>
+    public LiveSimulationStatus StartAbnormality(string equipment, int tag, AbnormalityMode mode, double amount)
+    {
+        var (index, run) = FindRun(equipment);
+        if (tag < 0 || tag >= run.Mapper.TagCount || run.Mapper.IsRecipeColumn(tag))
+            throw new ArgumentException("Choose a parameter of this equipment.");
+        if (!double.IsFinite(amount)) throw new ArgumentException("Enter a number.");
+        // Restarting the same parameter ends its earlier period first, so the log shows both.
+        StopAbnormality(equipment, tag);
+        run.Abnormalities[tag] = new Abnormality(tag, run.Mapper.TagLabel(tag), mode, amount, DateTimeOffset.Now);
+        Update(index, item => item with { Abnormalities = run.Abnormalities.Values.OrderBy(a => a.Tag).ToArray() });
+        return GetStatus();
+    }
+
+    /// <summary>Returns the parameter to its normal pattern and logs the abnormal period.</summary>
+    public LiveSimulationStatus StopAbnormality(string equipment, int tag)
+    {
+        var (index, run) = FindRun(equipment);
+        if (run.Abnormalities.TryRemove(tag, out var abnormality)) Log(run, abnormality);
+        Update(index, item => item with { Abnormalities = run.Abnormalities.Values.OrderBy(a => a.Tag).ToArray() });
+        return GetStatus();
+    }
+
+    private (int Index, Run Run) FindRun(string equipment)
+    {
+        lock (_gate)
+        {
+            if (!_status.Running) throw new InvalidOperationException("Start the live simulation first.");
+            var index = Array.FindIndex(_runs, run => string.Equals(run.Equipment, equipment, StringComparison.OrdinalIgnoreCase));
+            if (index < 0 || !_status.Equipment[index].Running)
+                throw new InvalidOperationException($"Equipment '{equipment}' is not running.");
+            return (index, _runs[index]);
+        }
+    }
+
+    // One line per abnormal period in the equipment folder: the truth to check abnormality detection against.
+    private static void Log(Run run, Abnormality abnormality)
+    {
+        static string Time(DateTimeOffset time) => time.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+        static string Csv(string text) => text.IndexOfAny([',', '"']) < 0 ? text : $"\"{text.Replace("\"", "\"\"")}\"";
+        lock (run)
+        {
+            var path = Path.Combine(run.Directory, "abnormalities.csv");
+            Directory.CreateDirectory(run.Directory);
+            if (!File.Exists(path)) File.WriteAllText(path, "start,end,parameter,change\r\n");
+            File.AppendAllText(path, string.Join(',', Time(abnormality.StartedAt), Time(DateTimeOffset.Now),
+                Csv(abnormality.TagName), Csv(abnormality.Description)) + "\r\n");
+        }
+    }
+
     private async Task RunAsync(int index, Run run, CancellationToken cancellationToken)
     {
         try
@@ -118,6 +176,8 @@ public sealed class LiveSimulationManager(
             {
                 var now = DateTime.Now;
                 var row = session.Map(simulator.Tick(now));
+                foreach (var abnormality in run.Abnormalities.Values)
+                    row.Channels[abnormality.Tag] = abnormality.Apply(row.Channels[abnormality.Tag]);
                 writer.Write(row);
                 writer.Flush();
                 cycles.Write(row, session.Running,
@@ -142,7 +202,10 @@ public sealed class LiveSimulationManager(
         }
         finally
         {
-            Update(index, item => item with { Running = false });
+            // Stopping the run ends its abnormal periods.
+            foreach (var tag in run.Abnormalities.Keys)
+                if (run.Abnormalities.TryRemove(tag, out var abnormality)) Log(run, abnormality);
+            Update(index, item => item with { Running = false, Abnormalities = [] });
         }
     }
 
@@ -163,5 +226,9 @@ public sealed class LiveSimulationManager(
     }
 
     private sealed record Run(string Equipment, string ProcessId, RecipeProfile Recipe, SimulationTagMapper Mapper,
-        ShiftClock Clock, string Directory, int TickInterval, int MachineId);
+        ShiftClock Clock, string Directory, int TickInterval, int MachineId)
+    {
+        /// <summary>Active abnormalities by tag index.</summary>
+        public ConcurrentDictionary<int, Abnormality> Abnormalities { get; } = new();
+    }
 }

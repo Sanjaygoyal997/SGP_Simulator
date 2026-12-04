@@ -176,6 +176,26 @@ the run to one equipment. Processes are configured in
 `src/SgpSimulator.Worker/appsettings.json`; restart the editor after changing
 them.
 
+## Abnormal data for testing detection
+
+While a live run is going, the **Abnormal data** panel under the run table
+forces one parameter of a running equipment out of its normal pattern, to check
+that abnormality detection finds it. Pick the equipment and parameter, then the
+change:
+
+- **± % of normal value** - the normal value scaled, e.g. `20` for 20% higher or
+  `-30` for 30% lower. The pattern keeps its shape at a different level; values
+  near 0 hardly change, so use a fixed value for those.
+- **Fixed value** - the parameter held at that value (e.g. stuck at `0`).
+
+**Start abnormal** applies it to every row from then on, in the shift files and
+the cycle files; several parameters can be abnormal at once. **Stop** returns
+the parameter to its normal pattern, and stopping the live run ends every
+abnormal period. Values keep the number format of the reference data, so only
+the value itself differs. Each period is logged in `abnormalities.csv` in the
+equipment folder (`start,end,parameter,change`), as the truth to check the
+detection against.
+
 ## Historical data for model training
 
 The **Historical data for model training** panel generates the data of a past

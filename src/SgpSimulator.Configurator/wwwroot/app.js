@@ -53,6 +53,7 @@ function renderLiveStatus() {
   $('#stop-simulation').disabled = !running || state.liveRequestPending;
   $('#save').disabled = running && live.fileName === state.currentFile;
   const failed = live?.equipment?.filter(item => item.error) ?? [];
+  renderAbnormal();
   $('#live-state').textContent = running
     ? `Running ${live.equipment.filter(item => item.running).length} equipment from ${live.fileName}`
     : failed.length ? `Stopped with ${failed.length} error(s)` : 'Stopped';
@@ -100,6 +101,63 @@ function renderLiveStatus() {
     row.append(...cells, output);
     return row;
   }));
+}
+
+// Abnormal data: lists the running equipment and their parameters, keeping the user's choice across refreshes.
+function renderAbnormal() {
+  const live = state.live;
+  const running = live?.running ? live.equipment.filter(item => item.running && item.tags?.length) : [];
+  $('#abnormal-panel').classList.toggle('hidden', !running.length);
+  if (!running.length) return;
+  const fill = (select, options) => {
+    const key = JSON.stringify(options);
+    if (select.dataset.key === key) return;
+    const previous = select.value;
+    select.dataset.key = key;
+    select.replaceChildren(...options.map(([value, text]) => new Option(text, value)));
+    if (options.some(([value]) => value === previous)) select.value = previous;
+  };
+  fill($('#abnormal-equipment'), running.map(item => [item.equipment, item.equipment]));
+  const equipment = running.find(item => item.equipment === $('#abnormal-equipment').value) ?? running[0];
+  fill($('#abnormal-tag'), equipment.tags.map(tag => [String(tag.index), tag.name]));
+  $('#abnormal-start').disabled = state.abnormalPending;
+
+  const active = running.flatMap(item => (item.abnormalities ?? []).map(abnormality => ({ item, abnormality })));
+  const table = $('#abnormal-table');
+  table.classList.toggle('hidden', !active.length);
+  table.tBodies[0].replaceChildren(...active.map(({ item, abnormality }) => {
+    const row = document.createElement('tr');
+    for (const text of [item.equipment, abnormality.tagName, abnormality.description,
+      new Date(abnormality.startedAt).toLocaleString()]) {
+      const cell = document.createElement('td');
+      cell.textContent = text;
+      row.append(cell);
+    }
+    const stop = document.createElement('button');
+    stop.type = 'button';
+    stop.className = 'button subtle compact';
+    stop.textContent = 'Stop';
+    stop.disabled = state.abnormalPending;
+    stop.addEventListener('click', () => abnormalRequest('DELETE',
+      `/api/simulation/abnormality?equipment=${encodeURIComponent(item.equipment)}&tag=${abnormality.tag}`));
+    const cell = document.createElement('td');
+    cell.append(stop);
+    row.append(cell);
+    return row;
+  }));
+}
+
+async function abnormalRequest(method, url, body) {
+  state.abnormalPending = true;
+  renderAbnormal();
+  try {
+    const response = await fetch(url, { method, headers: { 'Content-Type': 'application/json' },
+      body: body && JSON.stringify(body) });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.message || 'Could not change the abnormal data');
+    state.live = result;
+  } catch (error) { message(error.message, true); }
+  finally { state.abnormalPending = false; renderLiveStatus(); }
 }
 
 async function refreshLiveStatus() {
@@ -1071,6 +1129,19 @@ $('#stop-simulation').addEventListener('click', async () => {
     renderLiveStatus();
   } catch (error) { message(error.message, true); }
   finally { state.liveRequestPending = false; await refreshLiveStatus(); }
+});
+$('#abnormal-equipment').addEventListener('change', renderAbnormal);
+$('#abnormal-mode').addEventListener('change', () => {
+  $('#abnormal-amount-label').firstChild.textContent =
+    $('#abnormal-mode').value === 'Percent' ? '% (e.g. 20 or -30)' : 'Value';
+});
+$('#abnormal-start').addEventListener('click', () => {
+  const amount = Number($('#abnormal-amount').value);
+  if ($('#abnormal-amount').value === '' || !Number.isFinite(amount)) return message('Enter a number.', true);
+  abnormalRequest('POST', '/api/simulation/abnormality', {
+    equipment: $('#abnormal-equipment').value, tag: Number($('#abnormal-tag').value),
+    mode: $('#abnormal-mode').value, amount
+  });
 });
 // Historical data for model training.
 state.history = null;

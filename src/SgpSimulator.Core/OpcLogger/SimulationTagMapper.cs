@@ -83,6 +83,14 @@ public sealed class SimulationTagMapper
         }
     }
 
+    /// <summary>The tag's name, with its cycle-file header when that differs.</summary>
+    public string TagLabel(int index)
+    {
+        var tag = _tags[index];
+        var header = tag.CycleColumn.Trim();
+        return header.Length > 0 && header != tag.Name ? $"{tag.Name} ({header})" : tag.Name;
+    }
+
     /// <summary>True for output columns that carry the recipe name (text), not a process value.</summary>
     public bool IsRecipeColumn(int index)
     {

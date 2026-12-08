@@ -17,8 +17,8 @@ SmartOPC Logger writes and creates one file per cycle, plus a row in
   cycle start (from the `(X)` timestamp) and the recipe in `RecipeColumn`. They
   hold only the `Columns` you list, under their `Header`, tab-separated, with the
   values copied exactly as logged. Rows are appended while the cycle runs.
-- **Database** (when `ConnectionString` is set): a row is added to
-  `ml.cycle_metadata` when a cycle starts (`end_time` = `start_time`,
+- **Database** (when `ConnectionString` is set), PostgreSQL or SQL Server: a
+  row is added to `ml.cycle_metadata` when a cycle starts (`end_time` = `start_time`,
   `actual_cycle_time_seconds` empty) and completed when it ends.
   `set_cycle_time` is the recipe's `master.item_master.cycle_time`
   (`item_code` = recipe, `local_equipment_id` = `MachineId`); `bootstrap_flag`
@@ -36,7 +36,8 @@ SmartOPC Logger writes and creates one file per cycle, plus a row in
   "Extractor": {
     "PollSeconds": 1,
     "Database": {
-      "ConnectionString": "Host=localhost;Port=5432;Database=smart_gate_plus;Username=postgres;Password=...",
+      "Provider": "SqlServer",
+      "ConnectionString": "Server=localhost;Database=SmartGatePlus;User Id=sa;Password=...;TrustServerCertificate=True",
       "PlantId": 1
     },
     "Equipment": [
@@ -60,7 +61,8 @@ SmartOPC Logger writes and creates one file per cycle, plus a row in
 | Setting | Meaning |
 |---|---|
 | `PollSeconds` | how often the shift files are checked |
-| `Database:ConnectionString` | PostgreSQL; leave empty to write cycle files only |
+| `Database:Provider` | `PostgreSQL` or `SqlServer` |
+| `Database:ConnectionString` | connection string for that database; leave empty to write cycle files only |
 | `Database:PlantId` | `plant_id` of the rows and of the set-cycle-time lookup |
 | `Name` | equipment name, used in the log |
 | `ShiftFolder` | folder of this equipment's shift files |
@@ -69,6 +71,19 @@ SmartOPC Logger writes and creates one file per cycle, plus a row in
 | `RecipeColumn` | shift-file column with the recipe name; empty for none |
 | `MachineId` | `local_equipment_id` stored as `machine_id`; 0 writes no database rows |
 | `Columns` | the cycle-file columns in order: `Column` is the shift-file header, `Header` the name in the cycle file (empty keeps the shift-file header) |
+
+Connection strings:
+
+- SQL Server, SQL login: `Server=localhost;Database=SmartGatePlus;User Id=sa;Password=...;TrustServerCertificate=True`
+- SQL Server, Windows login: `Server=localhost;Database=SmartGatePlus;Integrated Security=True;TrustServerCertificate=True`
+  (as a service, the service account needs access; set it with `sc config ... obj=`)
+- Named instance: `Server=localhost\SQLEXPRESS;...`
+- PostgreSQL: `Host=localhost;Port=5432;Database=smart_gate_plus;Username=postgres;Password=...`
+
+Both use the same table, `ml.cycle_metadata`, and fill only the columns it has
+(`datetime`/`bit`/`float` on SQL Server, `timestamp`/`smallint`/`double precision`
+on PostgreSQL). The set cycle time is read from `master.item_master` in the same
+database; if that table is not there, cycles are recorded with 0.
 
 Add one block to `Equipment` per equipment. Columns are found by their header
 text in each shift file, so their position may differ between files. A missing

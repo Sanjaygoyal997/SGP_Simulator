@@ -13,11 +13,16 @@ public sealed class ExtractorSettings
 
 public sealed class DatabaseSettings
 {
-    /// <summary>PostgreSQL connection string; empty writes cycle files only.</summary>
+    /// <summary>"PostgreSQL" (default) or "SqlServer".</summary>
+    public string Provider { get; set; } = "PostgreSQL";
+
+    /// <summary>Connection string for the provider; empty writes cycle files only.</summary>
     public string ConnectionString { get; set; } = string.Empty;
 
     /// <summary>plant_id of the rows, and the plant used to look up set cycle times.</summary>
     public int PlantId { get; set; } = 1;
+
+    public bool IsSqlServer => Provider.Trim().ToLowerInvariant() is "sqlserver" or "mssql" or "sql server";
 }
 
 /// <summary>One equipment: the folder its logger writes shift files to, and how to cut them into cycles.</summary>

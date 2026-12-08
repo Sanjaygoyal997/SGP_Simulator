@@ -18,6 +18,8 @@ static void Validate(ExtractorSettings settings)
 {
     if (settings.Equipment.Count == 0)
         throw new InvalidOperationException("Add at least one equipment to Extractor:Equipment in appsettings.json.");
+    if (settings.Database.Provider.Trim().ToLowerInvariant() is not ("postgresql" or "postgres" or "sqlserver" or "mssql" or "sql server"))
+        throw new InvalidOperationException("Extractor:Database:Provider must be PostgreSQL or SqlServer.");
     if (settings.PollSeconds <= 0) throw new InvalidOperationException("Extractor:PollSeconds must be positive.");
     foreach (var equipment in settings.Equipment)
     {
@@ -43,7 +45,7 @@ internal sealed class ExtractorService(ExtractorSettings settings, CycleDatabase
     {
         var extractors = settings.Equipment.Select(equipment => new EquipmentExtractor(equipment, database, logger)).ToArray();
         logger.LogInformation("Extracting cycles of {Count} equipment; database {Database}", extractors.Length,
-            database.Enabled ? "on" : "off (files only)");
+            database.Description);
         var failures = new Dictionary<string, string>();
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(settings.PollSeconds));
         try
